@@ -241,6 +241,8 @@ public final class Main {
                         controller.setPlaylistCover(playlistId, selected))));
         controller.setPluginPicker(() -> DesktopFilePicker.pickPlugin(
                 controller::inspectPluginPackage));
+        controller.setFileSavePicker((suggested, mime, writer) ->
+                DesktopFilePicker.saveAudio(suggested, path -> writer.accept(path, ignored -> { })));
 
         // A second launch now surfaces this window instead of starting a new process.
         onActivate.set(() -> window.postMainTask(window::restoreFromTray));

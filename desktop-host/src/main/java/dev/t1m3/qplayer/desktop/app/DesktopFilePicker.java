@@ -55,6 +55,49 @@ final class DesktopFilePicker {
                 I18n.tr("picker.pluginFiles"), new String[]{"qplug"}, onPicked);
     }
 
+    private static final String[] AUDIO_EXTENSIONS = {"mp3", "flac", "m4a", "ogg"};
+
+    static void saveAudio(String suggestedFileName, Consumer<String> onPicked) {
+        if (!OPEN.compareAndSet(false, true)) return;
+        SwingUtilities.invokeLater(() -> {
+            try {
+                applyLookAndFeel(darkTheme);
+                JFileChooser chooser = new JFileChooser(initialDirectory(
+                        new File(System.getProperty("user.home", "."), "Documents").getAbsolutePath()));
+                chooser.setDialogTitle(I18n.tr("picker.saveAudio"));
+                chooser.setMultiSelectionEnabled(false);
+                chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
+                chooser.setAcceptAllFileFilterUsed(false);
+                chooser.setFileFilter(new FileNameExtensionFilter(
+                        I18n.tr("picker.audioFiles"), AUDIO_EXTENSIONS));
+                if (suggestedFileName != null && !suggestedFileName.isEmpty()) {
+                    chooser.setSelectedFile(new File(chooser.getCurrentDirectory(), suggestedFileName));
+                }
+                chooser.addHierarchyListener(event -> {
+                    if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0
+                            || !chooser.isShowing()) return;
+                    Window dialog = SwingUtilities.getWindowAncestor(chooser);
+                    DesktopSwingFocus.requestForeground(dialog);
+                });
+                if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return;
+                File selected = chooser.getSelectedFile();
+                if (selected == null) return;
+                String path = selected.getAbsolutePath();
+                String lower = path.toLowerCase(java.util.Locale.ROOT);
+                boolean hasExt = false;
+                for (String extension : AUDIO_EXTENSIONS) {
+                    if (lower.endsWith("." + extension)) { hasExt = true; break; }
+                }
+                if (!hasExt) path = path + ".mp3";
+                onPicked.accept(path);
+            } catch (Throwable t) {
+                Logger.warn("desktop save dialog failed: {}", t.toString());
+            } finally {
+                OPEN.set(false);
+            }
+        });
+    }
+
     private static void show(String title, File initialDirectory, boolean directoryOnly,
                              String filterDescription, String[] extensions,
                              Consumer<String> onPicked) {

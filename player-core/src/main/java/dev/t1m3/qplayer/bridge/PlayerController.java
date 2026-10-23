@@ -216,6 +216,7 @@ public final class PlayerController {
     private final PluginCatalogService pluginCatalog = new PluginCatalogService(pluginVerifier);
     private final PluginSetupState pluginSetupState = new PluginSetupState();
     private volatile PluginPicker pluginPicker;
+    private volatile FileSavePicker fileSavePicker;
     private volatile VerifiedPluginPackage pendingPluginPackage;
     private volatile boolean pendingPluginPackageTemporary;
 
@@ -1228,6 +1229,8 @@ public final class PlayerController {
                 sink.accept(text);
                 return CompletableFuture.completedFuture(Boolean.TRUE);
             }
+            case "files.save":
+                return pluginSaveFile(pluginId, args);
             default:
                 return failedPluginCall("host method is not implemented: " + method);
         }
@@ -1312,6 +1315,160 @@ public final class PlayerController {
         String value = raw == null ? "" : String.valueOf(raw);
         if (value.length() > limit) throw new IllegalArgumentException("plugin text is too long");
         return value;
+    }
+
+
+    private CompletableFuture<Object> pluginSaveFile(String pluginId, Map<String, Object> args) {
+        String url = pluginText(args.get("url"), 16 * 1024);
+        if (url.isEmpty() || !pluginHostApi.allowsReturnedUrl(pluginId, url)) {
+            return failedPluginCall("download URL is outside the plugin network grant");
+        }
+        String filename = sanitizeDownloadName(pluginText(args.get("filename"), 180));
+        String mimeType = pluginText(args.get("mimeType"), 128);
+        Map<String, String> headers = pluginDownloadHeaders(args.get("headers"));
+        FileSavePicker picker = fileSavePicker;
+        if (picker == null) return failedPluginCall("save dialog is unavailable");
+        CompletableFuture<Object> future = new CompletableFuture<>();
+        onMain(() -> picker.save(filename, mimeType, (path, done) -> {
+            if (path == null || path.trim().isEmpty()) {
+                if (done != null) done.accept(Boolean.FALSE);
+                future.complete(Boolean.FALSE);
+                return;
+            }
+            pluginHostApi.downloadReturnedFile(pluginId, url, headers,
+                            java.nio.file.Paths.get(path), 1024L * 1024L * 1024L, 120_000)
+                    .whenComplete((ok, error) -> {
+                        boolean success = error == null && Boolean.TRUE.equals(ok);
+                        if (done != null) done.accept(success);
+                        if (error != null) future.completeExceptionally(error);
+                        else future.complete(success);
+                    });
+        }));
+        return future;
+    }
+
+    private static Map<String, String> pluginDownloadHeaders(Object raw) {
+        if (!(raw instanceof Map)) return java.util.Collections.emptyMap();
+        Map<?, ?> source = (Map<?, ?>) raw;
+        Map<String, String> headers = new LinkedHashMap<>();
+        int n = 0;
+        for (Map.Entry<?, ?> entry : source.entrySet()) {
+            if (n++ >= 64) break;
+            String key = String.valueOf(entry.getKey());
+            String value = entry.getValue() == null ? "" : String.valueOf(entry.getValue());
+            if (key.isEmpty() || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) continue;
+            if (value.length() > 8192) continue;
+            headers.put(key, value);
+        }
+        return headers;
+    }
+
+    static String sanitizeDownloadName(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < 32 || c == '/' || c == '\\' || c == ':' || c == '*'
+                    || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+                out.append(' ');
+            } else {
+                out.append(c);
+            }
+        }
+        value = out.toString().replaceAll("\\s+", " ").trim();
+        if (value.isEmpty() || value.equals(".") || value.equals("..")) value = "audio";
+        if (value.length() > 180) value = value.substring(0, 180).trim();
+        return value;
+    }
+
+    static String suggestedAudioName(String title, String artist, String url, String mimeType) {
+        String name = title == null || title.trim().isEmpty() ? "audio" : title.trim();
+        if (artist != null && !artist.trim().isEmpty()) name = name + " - " + artist.trim();
+        name = sanitizeDownloadName(name);
+        String ext = audioExtension(url, mimeType);
+        if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(ext)) name = name + ext;
+        return name;
+    }
+
+    static String audioExtension(String url, String mimeType) {
+        String mime = mimeType == null ? "" : mimeType.toLowerCase(java.util.Locale.ROOT);
+        if (mime.contains("flac")) return ".flac";
+        if (mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")) return ".m4a";
+        if (mime.contains("ogg")) return ".ogg";
+        String lower = url == null ? "" : url.toLowerCase(java.util.Locale.ROOT);
+        int q = lower.indexOf('?');
+        if (q >= 0) lower = lower.substring(0, q);
+        if (lower.endsWith(".flac")) return ".flac";
+        if (lower.endsWith(".m4a") || lower.endsWith(".mp4")) return ".m4a";
+        if (lower.endsWith(".ogg")) return ".ogg";
+        return ".mp3";
+    }
+
+    public void downloadMediaSong(String mediaId) {
+        if (mediaId == null || mediaId.isEmpty()) return;
+        FileSavePicker picker = fileSavePicker;
+        if (picker == null) {
+            showToast(I18n.tr("toast.download.unsupported"));
+            return;
+        }
+        Song song = findPluginSong(mediaId);
+        Track track = song != null ? toTrackPlugin(song) : null;
+        if (track == null) {
+            showToast(I18n.tr("toast.cache.staleSong"));
+            return;
+        }
+        final MediaId id;
+        try { id = MediaId.parse(mediaId).requireKind(dev.t1m3.qplayer.media.MediaKind.SONG); }
+        catch (IllegalArgumentException error) {
+            showToast(I18n.tr("toast.id.song"));
+            return;
+        }
+        String cached = diskCache.getAudio(mediaId);
+        if (cached != null) {
+            String suggested = suggestedAudioName(track.title, track.artist, cached, "");
+            picker.save(suggested, "audio/*", (path, done) -> {
+                if (path == null || path.trim().isEmpty()) {
+                    if (done != null) done.accept(Boolean.FALSE);
+                    return;
+                }
+                boolean ok = false;
+                try {
+                    java.nio.file.Files.copy(java.nio.file.Paths.get(cached),
+                            java.nio.file.Paths.get(path),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    ok = true;
+                    showToast(I18n.tr("toast.download.done"));
+                } catch (Exception error) {
+                    showToast(I18n.tr("toast.download.failed", safeMessage(error)));
+                }
+                if (done != null) done.accept(ok);
+            });
+            return;
+        }
+        showToast(I18n.tr("toast.download.started"));
+        pluginProviders.resolveStream(id, playLevel).whenComplete((stream, error) -> {
+            if (error != null || stream == null || stream.trial || !stream.cacheable) {
+                post(() -> showToast(I18n.tr("toast.download.failed", safeMessage(error))));
+                return;
+            }
+            String suggested = suggestedAudioName(track.title, track.artist, stream.url, stream.mimeType);
+            String mime = stream.mimeType == null || stream.mimeType.isEmpty()
+                    ? "audio/*" : stream.mimeType;
+            post(() -> picker.save(suggested, mime, (path, done) -> {
+                if (path == null || path.trim().isEmpty()) {
+                    if (done != null) done.accept(Boolean.FALSE);
+                    return;
+                }
+                pluginHostApi.downloadReturnedFile(id.provider(), stream.url, stream.headers,
+                                java.nio.file.Paths.get(path), 1024L * 1024L * 1024L, 120_000)
+                        .whenComplete((ok, fail) -> post(() -> {
+                            boolean success = fail == null && Boolean.TRUE.equals(ok);
+                            if (done != null) done.accept(success);
+                            if (success) showToast(I18n.tr("toast.download.done"));
+                            else showToast(I18n.tr("toast.download.failed", safeMessage(fail)));
+                        }));
+            }));
+        });
     }
 
     private static long boundedPluginLong(Object raw, long min, long max) {
@@ -1686,6 +1843,16 @@ public final class PlayerController {
     public interface PluginPicker { void pick(); }
 
     public void setPluginPicker(PluginPicker picker) { this.pluginPicker = picker; }
+
+    /** Host-owned save dialog. The plugin never sees a filesystem path. */
+    @FunctionalInterface
+    public interface FileSavePicker {
+        void save(String suggestedFileName, String mimeType,
+                  java.util.function.BiConsumer<String, java.util.function.Consumer<Boolean>> writer);
+    }
+
+    public void setFileSavePicker(FileSavePicker picker) { this.fileSavePicker = picker; }
+
 
     // --- Plugin dialogs -----------------------------------------------------
     // A plugin contributes no QML. It returns a validated description from its

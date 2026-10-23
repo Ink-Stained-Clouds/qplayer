@@ -69,7 +69,8 @@ Menu {
             if (menu.inCacheList)
                 items.push({ text: i18n.t("menu.removeCache"), icon: "delete", action: menu._removeMediaCacheAction("" + songId) })
             else
-                items.push({ text: i18n.t("menu.cacheSong"), icon: "download", action: menu._cacheMediaAction("" + songId) })
+                items.push({ text: i18n.t("menu.cacheSong"), icon: "offline_pin", action: menu._cacheMediaAction("" + songId) })
+            items.push({ text: i18n.t("menu.downloadSong"), icon: "download", action: menu._downloadMediaAction("" + songId) })
             items.push({ text: i18n.t("menu.copyLink"), icon: "link", action: menu._shareMediaAction("" + songId) })
             menu.model = items
             return
@@ -160,6 +161,9 @@ Menu {
     }
     function _cacheMediaAction(mediaId) {
         return function() { player.cacheMediaSong(mediaId) }
+    }
+    function _downloadMediaAction(mediaId) {
+        return function() { player.downloadMediaSong(mediaId) }
     }
     function _removeMediaCacheAction(mediaId) {
         return function() { player.removeMediaCache(mediaId) }

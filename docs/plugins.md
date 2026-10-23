@@ -149,6 +149,7 @@ Calls are asynchronous: `qplayer.call(method, arguments)` returns a Promise.
 | `queue.replace` | `queueWrite` | validates plugin Song DTOs before replacing the queue |
 | `notifications.toast` | `notifications` | host Snackbar/Toast, including over the lyric page |
 | `clipboard.write` | `clipboard` | platform clipboard |
+| `files.save` | `files.save` | host save dialog, then download `{url, headers, filename, mimeType}` into the user-picked path. The plugin never sees a filesystem path; the URL must sit inside the plugin network grant |
 
 Network URLs returned for playback and artwork are checked again by the host.
 Host-fetched artwork and cached audio enforce the policy on every redirect. A

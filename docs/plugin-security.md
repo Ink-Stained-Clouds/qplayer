@@ -18,9 +18,13 @@ trust and review every requested permission.
   conversion rejects cycles, excessive nesting/items/text, and non-finite numbers.
 - Network permission is deny-by-default. Scheme, declared method, hostname,
   wildcard rules, DNS results, and local/private addresses are checked. Host HTTP,
-  artwork, and cached-audio downloads re-check every redirect. Direct platform
-  playback validates the initial stream URL, while redirects performed internally
-  by the platform media stack follow that platform's networking model.
+  artwork, cached-audio downloads, and `files.save` downloads re-check every
+  redirect. Direct platform playback validates the initial stream URL, while
+  redirects performed internally by the platform media stack follow that
+  platform's networking model.
+- `files.save` is a separate grant. The plugin supplies a URL already inside its
+  network grant and a suggested file name; the host shows a save dialog and
+  writes the bytes. The plugin never receives a filesystem path.
 - Persistent storage and encrypted credentials are namespaced by validated plugin
   ID and hashed logical key. A credential envelope embeds plugin ID and key, so a
   copied ciphertext fails namespace authentication.
